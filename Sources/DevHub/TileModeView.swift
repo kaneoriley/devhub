@@ -34,10 +34,23 @@ struct TileDevicePicker: View {
     @State private var selection: Set<Device.ID> = []
     private var devices: [Device] { TileDevices.available(hub.displayedDevices, booting: hub.booting) }
     private var availableIDs: Set<Device.ID> { Set(devices.map(\.id)) }
+    private var androidIDs: Set<Device.ID> { Set(devices.filter { $0.simulator == nil }.map(\.id)) }
+    private var iosIDs: Set<Device.ID> { Set(devices.filter { $0.simulator != nil }.map(\.id)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Tile Devices").font(.title2.bold())
+            HStack {
+                Text("Tile Devices").font(.title2.bold())
+                Spacer()
+                Button("Android") { beginTiling(androidIDs) }
+                    .help("Tile all running Android devices")
+                    .accessibilityLabel("Tile all Android devices")
+                    .disabled(androidIDs.isEmpty)
+                Button("iOS") { beginTiling(iosIDs) }
+                    .help("Tile all booted iOS simulators")
+                    .accessibilityLabel("Tile all iOS simulators")
+                    .disabled(iosIDs.isEmpty)
+            }
             Text("Choose running Android devices and iOS simulators to watch together.").foregroundStyle(.secondary)
             List(devices) { device in
                 HStack(alignment: .center, spacing: 10) {
@@ -61,12 +74,7 @@ struct TileDevicePicker: View {
                 Button("Select All") { selection = availableIDs }.disabled(devices.isEmpty)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Tile Devices") {
-                    let selected = selection.intersection(availableIDs)
-                    guard !selected.isEmpty else { return }
-                    dismiss()
-                    start(selected)
-                }
+                Button("Tile Devices") { beginTiling(selection) }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
                 .disabled(selection.intersection(availableIDs).isEmpty)
@@ -79,6 +87,13 @@ struct TileDevicePicker: View {
             selection = previous.isEmpty ? availableIDs : previous
         }
         .onChange(of: availableIDs) { _, ids in selection.formIntersection(ids) }
+    }
+
+    private func beginTiling(_ ids: Set<Device.ID>) {
+        let selected = ids.intersection(availableIDs)
+        guard !selected.isEmpty else { return }
+        dismiss()
+        start(selected)
     }
 }
 

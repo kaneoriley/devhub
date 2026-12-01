@@ -7,6 +7,7 @@
 #import <objc/runtime.h>
 #import <xpc/xpc.h>
 #import <os/log.h>
+#import <sys/stat.h>
 
 // CoreSimulator / SimulatorKit runtime declarations. Protocol signatures and HID
 // wire keys verified against Xcode and Meta's MIT-licensed idb (see NOTICE).
@@ -37,6 +38,65 @@
 @end
 
 static NSError *DHError(NSString *message) { return [NSError errorWithDomain:@"DevHub.Simulator" code:1 userInfo:@{NSLocalizedDescriptionKey:message}]; }
+
+static BOOL DHReadFrameworkFile(NSString *path, struct stat *file) {
+    return stat(path.fileSystemRepresentation, file) == 0 && S_ISREG(file->st_mode);
+}
+
+static BOOL DHSameFrameworkFile(struct stat loaded, struct stat current) {
+    return loaded.st_dev == current.st_dev && loaded.st_ino == current.st_ino &&
+        loaded.st_size == current.st_size && loaded.st_mtimespec.tv_sec == current.st_mtimespec.tv_sec &&
+        loaded.st_mtimespec.tv_nsec == current.st_mtimespec.tv_nsec;
+}
+
+static BOOL DHLoadSimulatorFrameworks(NSString *directory, NSError **error) {
+    static void *coreHandle, *kitHandle;
+    static struct stat loadedCore, loadedKit;
+    static NSString *loadedDirectory;
+    NSString *corePath = @"/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator";
+    NSString *kitPath = [directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"SharedFrameworks/SimulatorKit.framework/SimulatorKit"];
+
+    @synchronized (DHSimulatorBridge.class) {
+        struct stat currentCore = {0}, currentKit = {0};
+        if (![directory hasPrefix:@"/"] || !DHReadFrameworkFile(kitPath, &currentKit)) {
+            if (error) *error = DHError([loadedDirectory isEqualToString:directory]
+                ? @"Xcode's simulator framework is unavailable. Finish installing or updating Xcode, then retry."
+                : @"Select a full Xcode installation with xcode-select, then retry.");
+            return NO;
+        }
+        if (!DHReadFrameworkFile(corePath, &currentCore)) {
+            if (error) *error = DHError(@"Open Xcode and finish installing its simulator components, then retry.");
+            return NO;
+        }
+
+        // dyld retains the loaded frameworks. Keep one version in this process,
+        // even when an update replaces the files at their original paths.
+        if ((coreHandle && !DHSameFrameworkFile(loadedCore, currentCore)) ||
+            (kitHandle && (![loadedDirectory isEqualToString:directory] || !DHSameFrameworkFile(loadedKit, currentKit)))) {
+            if (error) *error = DHError(@"Xcode's simulator frameworks changed while DevHub was open. Quit and reopen DevHub to reconnect.");
+            return NO;
+        }
+
+        if (!coreHandle) {
+            coreHandle = dlopen(corePath.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+            if (coreHandle) loadedCore = currentCore;
+        }
+        if (coreHandle && !kitHandle) {
+            kitHandle = dlopen(kitPath.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+            if (kitHandle) {
+                loadedKit = currentKit;
+                loadedDirectory = [directory copy];
+            }
+        }
+        if (kitHandle) return YES;
+
+        const char *details = dlerror();
+        os_log_error(OS_LOG_DEFAULT, "Simulator framework load failed: %{private}s", details ?: "Unknown dynamic loader error");
+        if (error) *error = DHError(@"Couldn't load Xcode's simulator frameworks. Finish any pending Xcode setup, then quit and reopen DevHub.");
+        return NO;
+    }
+}
+
 static os_log_t DHInputLog(void) {
     static os_log_t log;
     static dispatch_once_t once;
@@ -110,15 +170,18 @@ static xpc_object_t DHDictionary(NSDictionary *values) {
     _inputQueue=dispatch_queue_create("com.kaneoriley.devhub.simulator.input",DISPATCH_QUEUE_SERIAL);
     _screens=[NSMutableArray array]; _channels=[NSMutableDictionary dictionary]; _selectedScreen=-1;
     @try {
-        void *core=dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator",RTLD_NOW|RTLD_GLOBAL);
-        NSString *kit=[[directory stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"SharedFrameworks/SimulatorKit.framework/SimulatorKit"];
-        if(!core || !dlopen(kit.fileSystemRepresentation,RTLD_NOW|RTLD_GLOBAL)) {
-            if(error)*error=DHError(@"Couldn't load Xcode's simulator frameworks. Select a full Xcode installation with xcode-select."); return nil;
-        }
+        if ([directory hasPrefix:@"/"]) directory = directory.stringByResolvingSymlinksInPath;
+        if (!DHLoadSimulatorFrameworks(directory, error)) return nil;
         Class cls=NSClassFromString(@"SimServiceContext");
         if(![cls respondsToSelector:@selector(sharedServiceContextForDeveloperDir:error:)]) { if(error)*error=DHError(@"This Xcode's simulator interface is unsupported.");return nil; }
-        id context=[cls sharedServiceContextForDeveloperDir:directory error:error];
-        id set=[context defaultDeviceSetWithError:error];
+        NSError *serviceError = nil;
+        id context = [cls sharedServiceContextForDeveloperDir:directory error:&serviceError];
+        id set = [context defaultDeviceSetWithError:&serviceError];
+        if (!set) {
+            os_log_error(OS_LOG_DEFAULT, "Simulator service connection failed: %{private}@", serviceError);
+            if (error) *error = DHError(@"Couldn't connect to the simulator service. Quit and reopen DevHub, then retry.");
+            return nil;
+        }
         for(id candidate in [set availableDevices])if([[[candidate UDID] UUIDString] caseInsensitiveCompare:identifier]==NSOrderedSame){_device=candidate;break;}
         if(!_device){if(error)*error=DHError(@"The simulator is no longer available.");return nil;}
         NSMutableDictionary *rotations=[NSMutableDictionary dictionary];

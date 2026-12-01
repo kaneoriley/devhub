@@ -47,6 +47,35 @@ private let resizeUsage = "KO usage: \"resize-display <index>\" 0: phone\t1: unf
     #expect(!resizable.contains("-no-window"))
 }
 
+@Test func failedEmulatorLaunchKeepsTheGraphicsDiagnosticAheadOfCrashReporterNoise() async throws {
+    let (status, output): (Int32, String) = try await withCheckedThrowingContinuation { continuation in
+        do {
+            try DetachedProcess.launchCapturingOutput("/bin/sh", arguments: ["-c", """
+                /usr/bin/head -c 131072 /dev/zero
+                printf 'FATAL | VK_CHECK(vk->vkQueueWaitIdle(mQueue)) failed with VK_TIMEOUT\\n'
+                printf 'ERROR directory_reader_posix.cc:43] opendir /tmp/android-user/attachments/id: No such file or directory\\n' >&2
+                exit 23
+                """]) { status, output in
+                continuation.resume(returning: (status, output))
+            }
+        } catch { continuation.resume(throwing: error) }
+    }
+    #expect(status == 23 << 8)
+    #expect(output.utf8.count <= 64 * 1024)
+    #expect(output.contains("VK_TIMEOUT"))
+    #expect(output.contains("directory_reader_posix.cc"))
+    let diagnostic = Hub.emulatorBootDiagnostic(status: status, output: output)
+    #expect(diagnostic.contains("timed out while initializing Vulkan graphics"))
+    #expect(diagnostic.contains("Graphics Acceleration to Software"))
+    #expect(!diagnostic.contains("/tmp/"))
+}
+
+@Test func emulatorBootDiagnosticsFallBackToProcessStatus() {
+    let reporterOutput = "ERROR directory_reader_posix.cc:43] opendir /tmp/android-user/attachments/id: No such file or directory"
+    #expect(Hub.emulatorBootDiagnostic(status: 6, output: reporterOutput) == "The emulator was terminated during startup (signal 6).")
+    #expect(Hub.emulatorBootDiagnostic(status: 1 << 8, output: "") == "The emulator exited before Android finished starting (exit code 1).")
+}
+
 @Test func displayStateUsesEffectiveSizeAndDensity() throws {
     let state = try #require(DisplayState.parse(size: "Physical size: 1080x2400\nOverride size: 1920x1200\n",
                                               density: "Physical density: 420\nOverride density: 240\n"))

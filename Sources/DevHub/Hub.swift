@@ -22,6 +22,7 @@ final class Hub {
     var selection: Device.ID?
     var recentSelections: [String: Double] = UserDefaults.standard.dictionary(forKey: "deviceList.recentSelections") as? [String: Double] ?? [:]
     var booting: Set<Device.ID> = []
+    @ObservationIgnored var emulatorBootAttempts: [Device.ID: UUID] = [:]
     var configuring: Set<Device.ID> = []
     var failure: String?
     var savedScreenshot: SavedScreenshot?

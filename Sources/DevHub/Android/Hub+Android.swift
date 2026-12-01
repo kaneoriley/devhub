@@ -36,12 +36,48 @@ extension Hub {
     func bootEmulator(_ device: Device) {
         guard let avd = device.avd, !booting.contains(device.id), !configuring.contains(device.id) else { return }
         let config = Self.ini(SDK.avdDirectory(avd).appending(path: "config.ini"))
+        let attempt = UUID()
         do {
-            try DetachedProcess.launch(SDK.emulator, arguments: Self.bootArguments(avd: avd, config: config)) { _ in
-                Task { @MainActor in self.booting.remove(device.id) }
+            try DetachedProcess.launchCapturingOutput(SDK.emulator, arguments: Self.bootArguments(avd: avd, config: config)) { status, output in
+                Task { @MainActor in
+                    guard self.emulatorBootAttempts[device.id] == attempt else { return }
+                    self.emulatorBootAttempts.removeValue(forKey: device.id)
+                    // Refresh clears the boot flag when Android reports a completed boot.
+                    guard self.booting.remove(device.id) != nil else { return }
+                    let detail = Self.emulatorBootDiagnostic(status: status, output: output, graphicsMode: config["hw.gpu.mode"])
+                    self.failure = "\(device.name) couldn’t start.\n\n\(detail)"
+                }
             }
+            emulatorBootAttempts[device.id] = attempt
             booting.insert(device.id)
-        } catch { failure = String(describing: error) }
+        } catch { failure = "\(device.name) couldn’t start.\n\n\(error)" }
+    }
+
+    nonisolated static func emulatorBootDiagnostic(status: Int32, output: String, graphicsMode: String? = nil) -> String {
+        let graphicsHint = graphicsMode == "software" ? "" : " In Info → Edit Configuration, set Graphics Acceleration to Software."
+        if output.split(whereSeparator: \.isNewline).contains(where: { $0.contains("vkQueueWaitIdle") && $0.contains("VK_TIMEOUT") }) {
+            return "The emulator timed out while initializing Vulkan graphics (VK_TIMEOUT).\(graphicsHint)"
+        }
+        if output.contains("GPU emulation failed to initialize") || output.contains("VK_ERROR_INITIALIZATION_FAILED") {
+            return "The emulator could not initialize graphics.\(graphicsHint)"
+        }
+        if output.contains("Cannot find AVD system path") || output.contains("Broken AVD system path") {
+            return "The emulator could not find its Android system image. Check that the image is installed in the Android SDK."
+        }
+        if output.contains("Not enough space to create userdata partition") || output.contains("does not have enough disk space to run avd") {
+            return "There isn’t enough disk space to start the emulator. Free up space on the drive that stores the virtual device."
+        }
+        if output.contains("Running multiple emulators with the same AVD") {
+            return "This virtual device is already in use by another emulator process. Shut down that instance before retrying."
+        }
+        if output.contains("Unsupported snapshot version") {
+            return "The Quick Boot snapshot is incompatible with this emulator version. In Info → Edit Configuration, set Default Boot to Cold."
+        }
+        // waitpid encodes the exit code in the high byte or the terminating signal in the low bits.
+        if status == 0 || status == -1 { return "The emulator closed before Android finished starting." }
+        let signal = status & 0x7f
+        if signal != 0 { return "The emulator was terminated during startup (signal \(signal))." }
+        return "The emulator exited before Android finished starting (exit code \(status >> 8))."
     }
 
     nonisolated static func bootArguments(avd: String, config: [String: String]) -> [String] {

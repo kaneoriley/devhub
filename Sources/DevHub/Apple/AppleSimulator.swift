@@ -198,7 +198,10 @@ enum Simctl {
 
     private func connect() async throws {
         let directory = try await Simctl.developerDirectory()
-        let native = try await Task.detached { try DHSimulatorBridge(deviceID: self.simulator.udid, developerDirectory: directory) }.value
+        let native = try await Task.detached {
+            do { return try DHSimulatorBridge(deviceID: self.simulator.udid, developerDirectory: directory) }
+            catch { throw MirrorError(error.localizedDescription) }
+        }.value
         guard !closed, !Task.isCancelled else { return }
         bridge = native
         native.prefersLegacyInput = simulator.prefersLegacyInput

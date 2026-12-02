@@ -49,6 +49,13 @@ struct EmulatorConfigurationFields: View {
                 ForEach(1...max(compatibility.maxCores, value.cores), id: \.self) { Text(String($0)).tag($0) }
             }
             options("Graphics Acceleration", value: $value.graphics, choices: [("auto", "Automatic"), ("host", "Hardware"), ("software", "Software")])
+            Picker("Vulkan Driver", selection: $value.vulkanDriver) {
+                ForEach(EmulatorVulkanDriver.allCases, id: \.self) { driver in
+                    Text(driver.title).tag(driver)
+                }
+            }
+            .disabled(value.graphics != "host")
+            .help("Available with Hardware graphics. Automatic lets the emulator select its driver. Choosing a driver starts the emulator without loading a Quick Boot snapshot.")
             capacity("RAM", value: $value.ram, units: [.mb, .gb]).help("Allocated from this Mac while the emulator runs.")
             capacity("VM Heap Size", value: $value.heap, units: [.mb, .gb])
             options("Preferred ABI", value: $value.preferredABI, choices: [("", "Optimal")] + compatibility.abis.map { ($0, $0) })

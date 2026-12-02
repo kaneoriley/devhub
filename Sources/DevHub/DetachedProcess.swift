@@ -5,15 +5,16 @@ import Foundation
 enum DetachedProcess {
     @discardableResult
     static func launch(_ executable: String, arguments: [String], onExit: @escaping (Int32) -> Void = { _ in }) throws -> pid_t {
-        try launch(executable, arguments: arguments, captureOutput: false) { status, _ in onExit(status) }
+        try launch(executable, arguments: arguments, environmentOverrides: [:], captureOutput: false) { status, _ in onExit(status) }
     }
 
     @discardableResult
-    static func launchCapturingOutput(_ executable: String, arguments: [String], onExit: @escaping (Int32, String) -> Void) throws -> pid_t {
-        try launch(executable, arguments: arguments, captureOutput: true, onExit: onExit)
+    static func launchCapturingOutput(_ executable: String, arguments: [String], environmentOverrides: [String: String] = [:],
+                                      onExit: @escaping (Int32, String) -> Void) throws -> pid_t {
+        try launch(executable, arguments: arguments, environmentOverrides: environmentOverrides, captureOutput: true, onExit: onExit)
     }
 
-    private static func launch(_ executable: String, arguments: [String], captureOutput: Bool,
+    private static func launch(_ executable: String, arguments: [String], environmentOverrides: [String: String], captureOutput: Bool,
                                onExit: @escaping (Int32, String) -> Void) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         var actions: posix_spawn_file_actions_t?
@@ -59,7 +60,8 @@ enum DetachedProcess {
         let strings = ([executable] + arguments).map { strdup($0)! }
         defer { strings.forEach { free($0) } }
         var argv = strings.map { Optional($0) } + [nil]
-        let environment = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)")! }
+        let environment = ProcessInfo.processInfo.environment.merging(environmentOverrides) { _, override in override }
+            .map { strdup("\($0.key)=\($0.value)")! }
         defer { environment.forEach { free($0) } }
         var envp = environment.map { Optional($0) } + [nil]
         var pid: pid_t = 0

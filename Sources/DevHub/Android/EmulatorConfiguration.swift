@@ -30,12 +30,44 @@ struct EmulatorCapacity: Equatable {
     var ini: String { String(bytes ?? 0) }
 }
 
+enum EmulatorVulkanDriver: String, CaseIterable {
+    case automatic = ""
+    case moltenVK = "moltenvk"
+    case kosmicKrisp = "kosmickrisp"
+
+    static let configKey = "devhub.vulkanDriver"
+    static let environmentKey = "ANDROID_EMU_VK_SELECT_ICD"
+
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .moltenVK: "MoltenVK"
+        case .kosmicKrisp: "KosmicKrisp"
+        }
+    }
+
+    init(config: [String: String]) {
+        self = Self(rawValue: config[Self.configKey] ?? "") ?? .automatic
+    }
+
+    static func hardwareSelection(config: [String: String]) -> Self? {
+        guard config["hw.gpu.mode"] == "host", config["hw.gpu.enabled"] != "no" else { return nil }
+        return Self(config: config)
+    }
+
+    static func bootOverride(config: [String: String]) -> Self? {
+        guard let driver = hardwareSelection(config: config), driver != .automatic else { return nil }
+        return driver
+    }
+}
+
 struct EmulatorConfiguration: Equatable {
     var frontCamera = "emulated", rearCamera = "virtualscene"
     var speed = "full", latency = "none", orientation = "portrait", boot = "quick"
     var storage = EmulatorCapacity(10, .gb)
     var expanded = "none", sdSize = EmulatorCapacity(512, .mb), sdPath = ""
     var cores = 4, graphics = "auto"
+    var vulkanDriver: EmulatorVulkanDriver = .automatic
     var ram = EmulatorCapacity(2, .gb), heap = EmulatorCapacity(256, .mb)
     var preferredABI = ""
 
@@ -67,6 +99,7 @@ struct EmulatorConfiguration: Equatable {
         else if let size = config["sdcard.size"], !size.isEmpty { expanded = "custom"; sdSize = EmulatorCapacity(ini: size, defaultBytes: 512 << 20, unsuffixedUnit: .mb) }
         cores = Int(config["hw.cpu.ncore"] ?? "") ?? cores
         graphics = config["hw.gpu.mode"] ?? graphics
+        vulkanDriver = EmulatorVulkanDriver(config: config)
         ram = EmulatorCapacity(ini: config["hw.ramSize"], defaultBytes: 2 << 30, unsuffixedUnit: .mb)
         heap = EmulatorCapacity(ini: config["vm.heapSize"], defaultBytes: 256 << 20, unsuffixedUnit: .mb)
         preferredABI = user["abi.type.preferred"] ?? ""
@@ -117,6 +150,9 @@ struct EmulatorConfiguration: Equatable {
         set(storage, old?.storage, "disk.dataPartition.size", storage.ini)
         set(cores, old?.cores, "hw.cpu.ncore", String(cores))
         if graphics != old?.graphics { result["hw.gpu.enabled"] = "yes"; result["hw.gpu.mode"] = graphics }
+        if vulkanDriver != (old?.vulkanDriver ?? .automatic) {
+            result[EmulatorVulkanDriver.configKey] = .some(vulkanDriver == .automatic ? nil : vulkanDriver.rawValue)
+        }
         set(ram, old?.ram, "hw.ramSize", String((ram.bytes ?? 0) / (1 << 20)))
         set(heap, old?.heap, "vm.heapSize", String((heap.bytes ?? 0) / (1 << 20)))
         if expanded != old?.expanded || (expanded == "custom" && sdSize != old?.sdSize) || (expanded == "image" && sdPath != old?.sdPath) {

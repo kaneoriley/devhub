@@ -47,6 +47,46 @@ private let resizeUsage = "KO usage: \"resize-display <index>\" 0: phone\t1: unf
     #expect(!resizable.contains("-no-window"))
 }
 
+@Test(arguments: ["moltenvk", "kosmickrisp"])
+func explicitVulkanDriverReachesTheDetachedProcess(_ driver: String) async throws {
+    let config = ["hw.gpu.mode": "host", EmulatorVulkanDriver.configKey: driver, "hw.resizable.configs": resizeConfig]
+    #expect(Hub.bootArguments(avd: "Resizable", config: config) == ["-avd", "Resizable", "-qt-hide-window", "-no-boot-anim", "-no-snapshot-load"])
+    let (status, output): (Int32, String) = try await withCheckedThrowingContinuation { continuation in
+        do {
+            try DetachedProcess.launchCapturingOutput(
+                "/usr/bin/printenv", arguments: [EmulatorVulkanDriver.environmentKey],
+                environmentOverrides: Hub.bootEnvironmentOverrides(config: config)
+            ) { status, output in
+                continuation.resume(returning: (status, output))
+            }
+        } catch { continuation.resume(throwing: error) }
+    }
+    #expect(status == 0)
+    #expect(output == "\(driver)\n")
+}
+
+@Test func savedVulkanDriverIsHiddenOutsideHardwareGraphics() {
+    let key = EmulatorVulkanDriver.configKey
+    for mode in ["auto", "software", "off"] {
+        #expect(EmulatorVulkanDriver.hardwareSelection(config: ["hw.gpu.mode": mode, key: "moltenvk"]) == nil)
+    }
+    #expect(EmulatorVulkanDriver.hardwareSelection(config: ["hw.gpu.mode": "host", "hw.gpu.enabled": "no", key: "moltenvk"]) == nil)
+}
+
+@Test func emulatorBootIgnoresUnsetInvalidOrInactiveVulkanDrivers() {
+    let key = EmulatorVulkanDriver.configKey
+    for config in [
+        ["hw.gpu.mode": "host"],
+        ["hw.gpu.mode": "host", key: "/tmp/custom-driver.json"],
+        ["hw.gpu.mode": "auto", key: "moltenvk"],
+        ["hw.gpu.mode": "software", key: "moltenvk"],
+        ["hw.gpu.mode": "host", "hw.gpu.enabled": "no", key: "moltenvk"]
+    ] {
+        #expect(Hub.bootEnvironmentOverrides(config: config).isEmpty)
+        #expect(!Hub.bootArguments(avd: "Phone", config: config).contains("-no-snapshot-load"))
+    }
+}
+
 @Test func failedEmulatorLaunchKeepsTheGraphicsDiagnosticAheadOfCrashReporterNoise() async throws {
     let (status, output): (Int32, String) = try await withCheckedThrowingContinuation { continuation in
         do {
@@ -66,6 +106,7 @@ private let resizeUsage = "KO usage: \"resize-display <index>\" 0: phone\t1: unf
     #expect(output.contains("directory_reader_posix.cc"))
     let diagnostic = Hub.emulatorBootDiagnostic(status: status, output: output)
     #expect(diagnostic.contains("timed out while initializing Vulkan graphics"))
+    #expect(diagnostic.contains("Vulkan Driver set to MoltenVK"))
     #expect(diagnostic.contains("Graphics Acceleration to Software"))
     #expect(!diagnostic.contains("/tmp/"))
 }

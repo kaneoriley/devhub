@@ -115,6 +115,32 @@ fastboot.chosenSnapshotFile=my-snapshot
     #expect(Hub.ini(directory.appending(path: "config.ini"))["external.change"] == "yes")
 }
 
+@Test(arguments: [EmulatorVulkanDriver.moltenVK, .kosmicKrisp])
+func emulatorConfigPersistsAndClearsVulkanDriver(_ driver: EmulatorVulkanDriver) async throws {
+    let directory = try configurationDirectory(basicAVD + "hw.gpu.mode=host\n")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = try EmulatorConfigurationFile(directory: directory)
+    let compatibility = EmulatorCompatibility(profile: nil, config: file.config, imageDirectory: nil)
+    #expect(file.original.vulkanDriver == .automatic)
+    #expect(EmulatorVulkanDriver.hardwareSelection(config: file.config) == .automatic)
+
+    var edited = file.original
+    edited.vulkanDriver = driver
+    #expect(edited.configChanges()[EmulatorVulkanDriver.configKey] == driver.rawValue)
+    try await file.save(edited, compatibility: compatibility, isRunning: { false })
+
+    let saved = try EmulatorConfigurationFile(directory: directory)
+    #expect(saved.original.vulkanDriver == driver)
+    #expect(EmulatorVulkanDriver.hardwareSelection(config: saved.config) == driver)
+    #expect(saved.config["custom.option"] == "leave me alone")
+    edited.vulkanDriver = .automatic
+    try await saved.save(edited, compatibility: compatibility, isRunning: { false })
+
+    let reset = try EmulatorConfigurationFile(directory: directory)
+    #expect(reset.original.vulkanDriver == .automatic)
+    #expect(reset.config[EmulatorVulkanDriver.configKey] == nil)
+}
+
 @Test func emulatorCardCreationFailureLeavesConfigurationAndCardUntouched() async throws {
     let directory = try configurationDirectory(basicAVD + "sdcard.size=10M\nhw.sdCard=yes\n")
     defer { try? FileManager.default.removeItem(at: directory) }

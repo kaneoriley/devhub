@@ -38,13 +38,16 @@ extension Hub {
         let config = Self.ini(SDK.avdDirectory(avd).appending(path: "config.ini"))
         let attempt = UUID()
         do {
-            try DetachedProcess.launchCapturingOutput(SDK.emulator, arguments: Self.bootArguments(avd: avd, config: config)) { status, output in
+            try DetachedProcess.launchCapturingOutput(
+                SDK.emulator, arguments: Self.bootArguments(avd: avd, config: config),
+                environmentOverrides: Self.bootEnvironmentOverrides(config: config)
+            ) { status, output in
                 Task { @MainActor in
                     guard self.emulatorBootAttempts[device.id] == attempt else { return }
                     self.emulatorBootAttempts.removeValue(forKey: device.id)
                     // Refresh clears the boot flag when Android reports a completed boot.
                     guard self.booting.remove(device.id) != nil else { return }
-                    let detail = Self.emulatorBootDiagnostic(status: status, output: output, graphicsMode: config["hw.gpu.mode"])
+                    let detail = Self.emulatorBootDiagnostic(status: status, output: output, config: config)
                     self.failure = "\(device.name) couldn’t start.\n\n\(detail)"
                 }
             }
@@ -53,8 +56,17 @@ extension Hub {
         } catch { failure = "\(device.name) couldn’t start.\n\n\(error)" }
     }
 
-    nonisolated static func emulatorBootDiagnostic(status: Int32, output: String, graphicsMode: String? = nil) -> String {
-        let graphicsHint = graphicsMode == "software" ? "" : " In Info → Edit Configuration, set Graphics Acceleration to Software."
+    nonisolated static func emulatorBootDiagnostic(status: Int32, output: String, config: [String: String] = [:]) -> String {
+        let graphicsHint: String
+        if config["hw.gpu.mode"] == "software" {
+            graphicsHint = ""
+        } else if EmulatorVulkanDriver.bootOverride(config: config) == .moltenVK {
+            graphicsHint = " In Info → Edit Configuration, set Graphics Acceleration to Software."
+        } else if config["hw.gpu.mode"] == "host", config["hw.gpu.enabled"] != "no" {
+            graphicsHint = " In Info → Edit Configuration, try setting Vulkan Driver to MoltenVK or Graphics Acceleration to Software."
+        } else {
+            graphicsHint = " In Info → Edit Configuration, try Hardware graphics with Vulkan Driver set to MoltenVK, or set Graphics Acceleration to Software."
+        }
         if output.split(whereSeparator: \.isNewline).contains(where: { $0.contains("vkQueueWaitIdle") && $0.contains("VK_TIMEOUT") }) {
             return "The emulator timed out while initializing Vulkan graphics (VK_TIMEOUT).\(graphicsHint)"
         }
@@ -84,7 +96,15 @@ extension Hub {
         // The headless emulator's changeResizableDisplay agent is a stub returning false.
         // Keep Qt loaded but its window hidden for Resizable AVDs, as Studio does when embedded.
         let window = DisplayPreset.parse(config["hw.resizable.configs"] ?? "").isEmpty ? "-no-window" : "-qt-hide-window"
-        return ["-avd", avd, window, "-no-boot-anim"]
+        var arguments = ["-avd", avd, window, "-no-boot-anim"]
+        // A Quick Boot snapshot can carry graphics state from a different driver.
+        if EmulatorVulkanDriver.bootOverride(config: config) != nil { arguments.append("-no-snapshot-load") }
+        return arguments
+    }
+
+    nonisolated static func bootEnvironmentOverrides(config: [String: String]) -> [String: String] {
+        guard let driver = EmulatorVulkanDriver.bootOverride(config: config) else { return [:] }
+        return [EmulatorVulkanDriver.environmentKey: driver.rawValue]
     }
 
     func shutdownAndroid(_ device: Device) {

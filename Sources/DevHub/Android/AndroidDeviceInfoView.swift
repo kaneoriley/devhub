@@ -56,6 +56,9 @@ struct AndroidDeviceInfoView: View {
             if device.isEmulator {
                 Section {
                     DeviceInfoRow("Graphics Acceleration", graphicsMode)
+                    if let driver = EmulatorVulkanDriver.hardwareSelection(config: configuration) {
+                        DeviceInfoRow("Vulkan Driver", driver.title)
+                    }
                     DeviceInfoRow("Boot Mode", bootMode)
                 } header: {
                     Text("Emulator")

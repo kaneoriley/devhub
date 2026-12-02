@@ -32,10 +32,12 @@ The initial implementation was checked on 2026-11-02 against Studio revision `22
 
 ## DevHub implementation
 
+To work around a Vulkan crash, shut down the emulator and open **Info → Edit Configuration**. Under **Emulated Performance**, set **Graphics Acceleration** to **Hardware**, then choose **MoltenVK** or **KosmicKrisp** in **Vulkan Driver**. DevHub saves the choice per emulator and applies it at startup. An explicit driver skips loading a Quick Boot snapshot. **Automatic** uses the emulator's normal driver selection.
+
 - `Sources/DevHub/Android/EmulatorConfiguration.swift`: typed capacities, config loading, compatibility, validation, INI updates, SD image generation, save conflict checks and rollback.
 - `Sources/DevHub/Android/EmulatorConfigurationView.swift`: shared dialog, controls, replacement confirmation, editing existing AVDs.
 - `Sources/DevHub/Android/NewEmulator.swift`: profile metadata, creation defaults and applying configuration to new AVDs.
-- `Sources/DevHub/Android/AndroidDeviceInfoView.swift`: **Edit Configuration** below emulator details in the Info inspector, available offline. Graphics acceleration and boot mode are read from the saved AVD configuration and refreshed when the editor closes.
+- `Sources/DevHub/Android/AndroidDeviceInfoView.swift`: **Edit Configuration** below emulator details in the Info inspector, available offline. The inspector refreshes graphics acceleration, the Vulkan driver for Hardware graphics, and boot mode from the saved AVD configuration when the editor closes.
 - `Sources/DevHub/Android/SDK.swift` and `Hub+Android.swift`: AVD directory resolution, boot arguments, and preventing DevHub from booting a device during a save.
 - `Tests/DevHubTests/Android/EmulatorConfigurationTests.swift`: serialization, compatibility, file preservation, failure recovery, and SDK-backed SD card test.
 
